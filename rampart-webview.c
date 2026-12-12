@@ -29,6 +29,67 @@
 #endif
 
 /* ============================================================
+   UTF-8 for the browser.
+
+   Duktape keeps a character above U+FFFF that was made inside
+   JavaScript (a "😀" escape, JSON.parse of one,
+   String.fromCharCode with a surrogate pair) as CESU-8: two 3-byte
+   surrogates.  That is not valid UTF-8, and the browser engine shows
+   six replacement characters for it (or does not run the script at
+   all).  wv_utf8() returns the string at a stack index as standard
+   UTF-8; when it holds such a pair, the value AT THAT INDEX is
+   replaced by the converted string, so the pointer is valid for as
+   long as that stack slot is.  NULL when the value is not a string.
+   ============================================================ */
+
+#define WV_CESU8_PAIR(p) ((p)[0] == 0xED && ((p)[1] & 0xF0) == 0xA0 && ((p)[2] & 0xC0) == 0x80 && \
+                          (p)[3] == 0xED && ((p)[4] & 0xF0) == 0xB0 && ((p)[5] & 0xC0) == 0x80)
+
+static const char *wv_utf8(duk_context *ctx, duk_idx_t idx)
+{
+    duk_size_t len = 0;
+    const unsigned char *in, *end, *scan;
+    unsigned char *out, *buf;
+
+    idx = duk_normalize_index(ctx, idx);
+    in = (const unsigned char *)duk_get_lstring(ctx, idx, &len);
+    if (!in) return NULL;
+    end = in + len;
+
+    /* 0xED also leads valid UTF-8 (U+D000-U+D7FF): test for the pair */
+    scan = len >= 6 ? (const unsigned char *)memchr(in, 0xED, len - 5) : NULL;
+    while (scan && !WV_CESU8_PAIR(scan)) {
+        scan++;
+        scan = (size_t)(end - scan) >= 6
+             ? (const unsigned char *)memchr(scan, 0xED, (size_t)(end - scan) - 5) : NULL;
+    }
+    if (!scan) return (const char *)in;
+
+    /* never longer than the input; the buffer belongs to duktape */
+    buf = (unsigned char *)duk_push_fixed_buffer(ctx, len);
+    memcpy(buf, in, (size_t)(scan - in));
+    out = buf + (scan - in);
+    in = scan;
+    while (in < end) {
+        if ((size_t)(end - in) >= 6 && WV_CESU8_PAIR(in)) {
+            unsigned long cp = 0x10000UL + ((((unsigned long)(in[1] & 0x0F) << 6 | (in[2] & 0x3F)) << 10)
+                                           | ((unsigned long)(in[4] & 0x0F) << 6 | (in[5] & 0x3F)));
+            *out++ = (unsigned char)(0xF0 | (cp >> 18));
+            *out++ = (unsigned char)(0x80 | ((cp >> 12) & 0x3F));
+            *out++ = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
+            *out++ = (unsigned char)(0x80 | (cp & 0x3F));
+            in += 6;
+        } else {
+            *out++ = *in++;
+        }
+    }
+    duk_push_lstring(ctx, (const char *)buf, (duk_size_t)(out - buf));
+    duk_replace(ctx, idx);
+    duk_pop(ctx);                       /* the work buffer */
+    return duk_get_string(ctx, idx);
+}
+
+/* ============================================================
    Tagged-JSON: rich type serialization across the webview bind
    protocol.  Both sides (Duktape and browser JS) encode special
    types as {__t:"X", ...} objects within the JSON.
@@ -534,10 +595,11 @@ static duk_ret_t wv_constructor(duk_context *ctx)
         }
         duk_pop(ctx);
 
-        if (duk_get_prop_string(ctx, 0, "title")) {
-            title = duk_get_string(ctx, -1);
-        }
-        duk_pop(ctx);
+        /* (title, url and html stay on the stack: wv_utf8 may have replaced them) */
+        if (duk_get_prop_string(ctx, 0, "title") && duk_is_string(ctx, -1))
+            title = wv_utf8(ctx, -1);
+        else
+            duk_pop(ctx);
 
         if (duk_get_prop_string(ctx, 0, "width")) {
             width = duk_get_int(ctx, -1);
@@ -549,15 +611,15 @@ static duk_ret_t wv_constructor(duk_context *ctx)
         }
         duk_pop(ctx);
 
-        if (duk_get_prop_string(ctx, 0, "url")) {
-            url = duk_get_string(ctx, -1);
-        }
-        duk_pop(ctx);
+        if (duk_get_prop_string(ctx, 0, "url") && duk_is_string(ctx, -1))
+            url = wv_utf8(ctx, -1);
+        else
+            duk_pop(ctx);
 
-        if (duk_get_prop_string(ctx, 0, "html")) {
-            html = duk_get_string(ctx, -1);
-        }
-        duk_pop(ctx);
+        if (duk_get_prop_string(ctx, 0, "html") && duk_is_string(ctx, -1))
+            html = wv_utf8(ctx, -1);
+        else
+            duk_pop(ctx);
     }
 
     /* Create webview instance */
@@ -613,6 +675,7 @@ static duk_ret_t wv_set_title(duk_context *ctx)
     webview_t w = get_wv(ctx);
     const char *title = REQUIRE_STRING(ctx, 0,
         "webview.setTitle(): argument must be a string");
+    title = wv_utf8(ctx, 0);
     webview_set_title(w, title);
     return 0;
 }
@@ -649,6 +712,7 @@ static duk_ret_t wv_navigate(duk_context *ctx)
     webview_t w = get_wv(ctx);
     const char *url = REQUIRE_STRING(ctx, 0,
         "webview.navigate(): argument must be a string (URL)");
+    url = wv_utf8(ctx, 0);
     webview_error_t err = webview_navigate(w, url);
     if (WEBVIEW_FAILED(err))
         RP_THROW(ctx, "webview.navigate(): failed to navigate to '%s'", url);
@@ -661,6 +725,7 @@ static duk_ret_t wv_set_html(duk_context *ctx)
     webview_t w = get_wv(ctx);
     const char *html = REQUIRE_STRING(ctx, 0,
         "webview.setHtml(): argument must be a string (HTML)");
+    html = wv_utf8(ctx, 0);
     webview_error_t err = webview_set_html(w, html);
     if (WEBVIEW_FAILED(err))
         RP_THROW(ctx, "webview.setHtml(): failed to set HTML content");
@@ -673,6 +738,7 @@ static duk_ret_t wv_init_js(duk_context *ctx)
     webview_t w = get_wv(ctx);
     const char *js = REQUIRE_STRING(ctx, 0,
         "webview.init(): argument must be a string (JavaScript)");
+    js = wv_utf8(ctx, 0);
     webview_error_t err = webview_init(w, js);
     if (WEBVIEW_FAILED(err))
         RP_THROW(ctx, "webview.init(): failed to inject init script");
@@ -685,6 +751,7 @@ static duk_ret_t wv_eval(duk_context *ctx)
     webview_t w = get_wv(ctx);
     const char *js = REQUIRE_STRING(ctx, 0,
         "webview.eval(): argument must be a string (JavaScript)");
+    js = wv_utf8(ctx, 0);
     webview_error_t err = webview_eval(w, js);
     if (WEBVIEW_FAILED(err))
         RP_THROW(ctx, "webview.eval(): failed to evaluate JavaScript");
@@ -1002,8 +1069,10 @@ static duk_ret_t wv_set_cookie(duk_context *ctx)
     REQUIRE_MAIN_THREAD(ctx);
     const char *name  = REQUIRE_STRING(ctx, 0,
         "webview.setCookie(): first argument must be a string (name)");
+    name = wv_utf8(ctx, 0);
     const char *value = REQUIRE_STRING(ctx, 1,
         "webview.setCookie(): second argument must be a string (value)");
+    value = wv_utf8(ctx, 1);
     webview_t w = get_wv(ctx);
 
     void *handle = webview_get_native_handle(w,
@@ -1181,6 +1250,7 @@ static duk_ret_t wv_set_user_agent(duk_context *ctx)
     REQUIRE_MAIN_THREAD(ctx);
     const char *ua = REQUIRE_STRING(ctx, 0,
         "webview.setUserAgent(): argument must be a string");
+    ua = wv_utf8(ctx, 0);
     webview_t w = get_wv(ctx);
 
     void *handle = webview_get_native_handle(w,
@@ -1242,6 +1312,7 @@ static duk_ret_t wv_set_user_agent(duk_context *ctx)
     REQUIRE_MAIN_THREAD(ctx);
     const char *ua = REQUIRE_STRING(ctx, 0,
         "webview.setUserAgent(): argument must be a string");
+    ua = wv_utf8(ctx, 0);
     webview_t w = get_wv(ctx);
 
     void *handle = webview_get_native_handle(w,
@@ -1256,8 +1327,10 @@ static duk_ret_t wv_set_cookie(duk_context *ctx)
     REQUIRE_MAIN_THREAD(ctx);
     const char *name  = REQUIRE_STRING(ctx, 0,
         "webview.setCookie(): first argument must be a string (name)");
+    name = wv_utf8(ctx, 0);
     const char *value = REQUIRE_STRING(ctx, 1,
         "webview.setCookie(): second argument must be a string (value)");
+    value = wv_utf8(ctx, 1);
     webview_t w = get_wv(ctx);
 
     void *handle = webview_get_native_handle(w,
@@ -1625,6 +1698,7 @@ static duk_ret_t jsc_exec(duk_context *ctx)
 {
     const char *js = REQUIRE_STRING(ctx, 0,
         "jscExec(): argument must be a string (JavaScript code)");
+    js = wv_utf8(ctx, 0);
 
     JSCContext *jsc_ctx = jsc_context_new();
     if (!jsc_ctx)
@@ -1895,7 +1969,7 @@ static JSCValue *duk_to_jsc(duk_context *ctx, duk_idx_t idx,
     case DUK_TYPE_NUMBER:
         return jsc_value_new_number(jc, duk_get_number(ctx, idx));
     case DUK_TYPE_STRING:
-        return jsc_value_new_string(jc, duk_get_string(ctx, idx));
+        return jsc_value_new_string(jc, wv_utf8(ctx, idx));
     case DUK_TYPE_BUFFER: {
         duk_size_t sz;
         void *data = duk_get_buffer_data(ctx, idx, &sz);
@@ -2053,7 +2127,7 @@ static duk_ret_t jsc_proxy_get(duk_context *ctx)
         return 1;
     duk_pop(ctx); /* undefined */
 
-    const char *key = duk_get_string(ctx, 1);
+    const char *key = wv_utf8(ctx, 1);
     if (!key) return 0;
 
     /* Get the wrapped JSCValue from the target */
@@ -2117,7 +2191,7 @@ static duk_ret_t jsc_proxy_has(duk_context *ctx)
     duk_dup(ctx, 1);
     if (duk_has_prop(ctx, 0)) { duk_push_true(ctx); return 1; }
 
-    const char *key = duk_get_string(ctx, 1);
+    const char *key = wv_utf8(ctx, 1);
     if (!key) { duk_push_false(ctx); return 1; }
 
     if (!duk_get_prop_string(ctx, 0, JSCVAL_SYM)) {
@@ -2157,7 +2231,7 @@ static duk_ret_t jsc_proxy_ownKeys(duk_context *ctx)
 static duk_ret_t jsc_proxy_getOwnPropDesc(duk_context *ctx)
 {
     /* args: 0=target, 1=property */
-    const char *key = duk_get_string(ctx, 1);
+    const char *key = wv_utf8(ctx, 1);
     if (!key) return 0;
 
     /* Check target */
@@ -2312,6 +2386,7 @@ static duk_ret_t jsctx_eval(duk_context *ctx)
 {
     const char *code = REQUIRE_STRING(ctx, 0,
         "JSCContext.eval(): argument must be a string");
+    code = wv_utf8(ctx, 0);
     jsc_pctx_t *pctx = jsctx_get_pctx(ctx, "eval");
 
     jsc_pctx_clear(pctx);

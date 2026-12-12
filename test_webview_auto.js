@@ -33,7 +33,7 @@ w.bind("done", function() {
 });
 
 w.setHtml(
-    '<html><body><p id="marker">hello</p><script>' +
+    '<html><body><p id="marker">hello</p><p id="astral">\ud83d\ude00</p><script>' +
     'console.log("from page");' +
     '(async function(){' +
     '  var r = await window.add(2, 40); window.report("bind returns value", r === 42, String(r));' +
@@ -42,6 +42,8 @@ w.setHtml(
     '  window.report("bind round-trips Date", e.d instanceof Date && e.d.getTime() === d.getTime());' +
     '  window.report("bind round-trips NaN/-Inf", e.n !== e.n && e.i === -Infinity);' +
     '  window.report("bind round-trips unicode", e.s === "\\u00e9\\u4e2d");' +
+    /* the "\ud83d\ude00" in the html above is CESU-8 inside duktape; the page must get U+1F600 */
+    '  window.report("html keeps a JS-made astral char", document.getElementById("astral").textContent.codePointAt(0) === 0x1f600);' +
     '  setTimeout(function(){ window.done(); }, 500);' +
     '})();' +
     '</script></body></html>');

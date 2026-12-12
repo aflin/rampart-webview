@@ -332,6 +332,7 @@ Return the cookies that would be sent for `uri` (or the current page's
 URI when `uri` is omitted) as a plain object of `{name: value, ...}`.
 Host suffix, path prefix, and secure-flag filtering are applied so the
 result matches what the browser would actually attach to a request.
+Not available on Windows.
 
 Available on Linux and macOS.  Throws if no URI is passed and no page
 has been loaded yet.
@@ -349,7 +350,7 @@ w.on("load", function() {
 #### w.getAllCookies()
 
 Return every cookie currently in the webview's cookie store as a plain
-object of `{name: value, ...}`.  No host/path/secure filtering — useful
+object of `{name: value, ...}` (not available on Windows).  No host/path/secure filtering — useful
 when the page was loaded with `setHtml()` (and so has no resolvable
 host for `getCookies()` to filter against) or when you want to inspect
 the full store across origins.
@@ -372,7 +373,7 @@ w.on("load", function() {
 #### w.setUserAgent(string)
 
 Set the User-Agent string sent with HTTP requests and returned by
-`navigator.userAgent`.  Available on Linux and macOS.  Call before
+`navigator.userAgent`.  Available on Linux and macOS, not on Windows.  Call before
 `navigate()` to affect the first request.
 
 ```javascript
