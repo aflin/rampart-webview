@@ -21,9 +21,10 @@ sudo apt install cmake libgtk-3-dev libwebkit2gtk-4.1-dev
 
 **macOS:** Xcode command line tools (WebKit is included with the OS) and CMake.
 
-**Windows (MSYS2):** An MSYS2 environment with `cmake`, `gcc`, and `g++`.
-WebView2 must be available on the target system (included with Windows 10/11
-updates since late 2021).
+**Windows:** llvm-mingw (clang with the UCRT, as rampart itself is built),
+CMake and Ninja.  The WebView2 SDK headers are downloaded from nuget.org at
+configure time; the WebView2 runtime must be on the target system (included
+with Windows 10/11 updates since late 2021).
 
 ### Build the module
 
@@ -37,6 +38,18 @@ make
 
 This produces `rampart-webview.so` and `test_webview.js` in the `build/`
 directory.
+
+On Windows, point the build at rampart with `RP_PATH` (its install prefix or
+the `build-win` directory of a rampart build tree; see `cmake/windows.cmake`):
+
+```bat
+cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DRP_PATH=C:/path/to/rampart
+cmake --build build-win
+cmake --install build-win
+```
+
+`test_webview_auto.js` checks the module without interaction (it opens and
+closes a window, so it needs a desktop session).
 
 ### Install
 

@@ -4,19 +4,13 @@ project(rampart-webview C CXX)
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-# Detect MSYS/Cygwin compiler (CMAKE_SYSTEM_NAME may be forced to Windows)
-if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
-    execute_process(
-        COMMAND ${CMAKE_C_COMPILER} -dumpmachine
-        OUTPUT_VARIABLE GCC_TARGET_TRIPLE OUTPUT_STRIP_TRAILING_WHITESPACE)
-    if(GCC_TARGET_TRIPLE MATCHES "cygwin|msys")
-        set(MSYS_COMPILER TRUE)
-    endif()
+# Windows (native, llvm-mingw): see cmake/windows.cmake
+if(WIN32)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/windows.cmake)
 endif()
 
 # Rampart paths
 set(RAMPART_INCLUDE "/usr/local/rampart/include" CACHE PATH "Rampart include directory")
-set(RAMPART_BIN "/usr/local/rampart/bin" CACHE PATH "Rampart bin directory (for import library)")
 
 # Webview paths
 set(WEBVIEW_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/webview")
@@ -51,6 +45,11 @@ set_target_properties(rampart-webview PROPERTIES
     LINKER_LANGUAGE CXX
 )
 
+if(WIN32)
+    # export just the entry point rampart looks up, not all of libwebview.a
+    target_sources(rampart-webview PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/windows/module.def)
+endif()
+
 target_include_directories(rampart-webview PRIVATE
     ${RAMPART_INCLUDE}
     ${WEBVIEW_INCLUDE_DIR}
@@ -72,14 +71,9 @@ set(WEBVIEW_INSTALL_TARGETS OFF CACHE BOOL "" FORCE)
 set(WEBVIEW_ENABLE_PACKAGING OFF CACHE BOOL "" FORCE)
 set(WEBVIEW_ENABLE_CHECKS OFF CACHE BOOL "" FORCE)
 
-if(WIN32 OR CYGWIN OR MSYS)
+if(WIN32)
+    # MinGW lacks the EventToken.h that the WebView2 headers need
     set(WEBVIEW_USE_COMPAT_MINGW ON CACHE BOOL "" FORCE)
-    # MSYS2/Cygwin report CMAKE_SYSTEM_NAME as "MSYS" or "CYGWIN"
-    # rather than "Windows", causing the webview cmake to look for
-    # WebKitGTK instead of WebView2.  Force the correct platform.
-    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
-        set(CMAKE_SYSTEM_NAME "Windows")
-    endif()
 endif()
 
 add_subdirectory(webview)
@@ -95,9 +89,9 @@ if(APPLE)
     )
     # macOS: link JavaScriptCore.framework for headless JSC support
     target_link_libraries(rampart-webview PRIVATE "-framework JavaScriptCore")
-elseif(MSYS_COMPILER)
-    # Link against rampart import library to resolve duktape symbols
-    target_link_libraries(rampart-webview PRIVATE "${RAMPART_BIN}/librampart.dll.a")
+elseif(WIN32)
+    # compat layer, and rampart.exe's import library for the duktape/rampart symbols
+    wv_win_module(rampart-webview)
 endif()
 
 # ---- Copy test scripts and library fixtures to build directory ----
@@ -114,6 +108,12 @@ configure_file(
     COPYONLY
 )
 
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_webview_auto.js"
+    "${CMAKE_CURRENT_BINARY_DIR}/test_webview_auto.js"
+    COPYONLY
+)
+
 file(GLOB JSC_TEST_LIBS "${CMAKE_CURRENT_SOURCE_DIR}/libs/*.js")
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/libs")
 foreach(libfile ${JSC_TEST_LIBS})
@@ -124,6 +124,10 @@ endforeach()
 # ---- Install ----
 
 # Try to detect rampart modules path
+# (native Windows: set from RP_PATH by cmake/windows.cmake)
+if(WIN32)
+    set(RAMPART_MODULES_RESULT 0)
+else()
 execute_process(
     COMMAND rampart -c "console.log(process.modulesPath)"
     OUTPUT_VARIABLE RAMPART_MODULES_PATH
@@ -138,10 +142,19 @@ if(NOT RAMPART_MODULES_RESULT EQUAL 0)
     get_filename_component(_rp_root "${RAMPART_INCLUDE}" DIRECTORY)
     set(RAMPART_MODULES_PATH "${_rp_root}/modules")
 endif()
+endif()
 
+if(WIN32)
+    # a Windows DLL is a RUNTIME artifact; its import library is not wanted
+    install(TARGETS rampart-webview
+        RUNTIME DESTINATION "${RAMPART_MODULES_PATH}"
+        ARCHIVE DESTINATION lib COMPONENT implib EXCLUDE_FROM_ALL
+    )
+else()
 install(TARGETS rampart-webview
     LIBRARY DESTINATION "${RAMPART_MODULES_PATH}"
 )
+endif()
 
 # Variant (Linux docker) builds also ship the selector shim, which picks the
 # .so matching the host's WebKitGTK at first require().  The loader tries

@@ -1,0 +1,3 @@
+; Exports of rampart-webview.so on Windows: the entry point rampart looks up.
+EXPORTS
+    duk_open_module

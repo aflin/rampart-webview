@@ -19,7 +19,7 @@
 /* JSC headless features are available on Linux (via WebKitGTK) and
    macOS (via the system JavaScriptCore.framework).  Windows uses
    WebView2 which does not expose a standalone JavaScriptCore API. */
-#if !defined(_WIN32) && !defined(__CYGWIN__)
+#ifndef _WIN32
 #define HAVE_JSC 1
 #ifdef __APPLE__
 #include "jsc_apple_compat.h"
