@@ -2923,6 +2923,11 @@ static duk_ret_t jsctx_destroy(duk_context *ctx)
 
 duk_ret_t duk_open_module(duk_context *ctx)
 {
+    /* GTK/WebKit leave helper threads running (pango, dconf, gmain).  Unloading
+       this module at exit unmapped the libraries under them: an occasional
+       segfault at exit on FreeBSD.  Pin it; the OS reclaims the mapping. */
+    rp_module_no_unload();
+
     /* Register Duktape-side tagged-JSON encoder/decoder in global stash */
     duk_push_global_stash(ctx);
     duk_eval_string(ctx, rp_wv_encode_js);
