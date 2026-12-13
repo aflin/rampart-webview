@@ -80,6 +80,9 @@ function(wv_win_module target)
   target_compile_definitions(${target} PRIVATE _WIN32_WINNT=0x0A00)
   target_include_directories(${target} BEFORE PRIVATE ${RP_COMPAT_INC})
   target_compile_options(${target} PRIVATE
-    "$<$<COMPILE_LANGUAGE:C>:SHELL:-include ${RP_COMPAT_INC}/rp_compat.h>")
+    "$<$<COMPILE_LANGUAGE:C>:SHELL:-include \"${RP_COMPAT_INC}/rp_compat.h\">")
   target_link_libraries(${target} PRIVATE "${RP_IMPLIB}")
+  # the toolchain runtime (libc++, libunwind) is linked in, not shipped as
+  # DLLs; pthread functions come from rampart.exe through RP_IMPLIB
+  target_link_options(${target} PRIVATE -static)
 endfunction()

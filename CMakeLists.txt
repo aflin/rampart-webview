@@ -150,6 +150,10 @@ if(WIN32)
         RUNTIME DESTINATION "${RAMPART_MODULES_PATH}"
         ARCHIVE DESTINATION lib COMPONENT implib EXCLUDE_FROM_ALL
     )
+    # debug sections only, as rampart's own install does for its modules
+    if(CMAKE_STRIP)
+        install(CODE "execute_process(COMMAND \"${CMAKE_STRIP}\" --strip-debug \"${RAMPART_MODULES_PATH}/rampart-webview.so\")")
+    endif()
 else()
 install(TARGETS rampart-webview
     LIBRARY DESTINATION "${RAMPART_MODULES_PATH}"
