@@ -1,3 +1,5 @@
-; Exports of rampart-webview.so on Windows: the entry point rampart looks up.
+; Exports of rampart-webview.so on Windows: what rampart looks up when it
+; loads the module (the entry point and the RP_MODULE_VERSION string).
 EXPORTS
     duk_open_module
+    rp_module_version
