@@ -14,6 +14,9 @@
 #define WEBVIEW_STATIC
 #endif
 #include "rampart.h"
+
+/* this module's version; bump it when the module changes (see rampart.h) */
+RP_MODULE_VERSION("0.8.0");
 #include "webview/api.h"
 
 /* JSC headless features are available on Linux (via WebKitGTK) and
